@@ -126,7 +126,7 @@
                         <div class="row-dupla">
                             <div class="input-group flex-1">
                                 <label class="input-label">Tempo (minutos) <span class="required">*</span></label>
-                                <input type="number" v-model.number="form.tempo" min="1" max="1440" class="text-input"
+                                <input type="number" v-model.number="form.tempo" min="1" max="720" step="1" class="text-input"
                                     :class="{ 'error-input': erros.tempo }" @input="erros.tempo = false" />
                             </div>
 
@@ -581,8 +581,9 @@ const preencherFormularioParaEdicao = async (id) => {
             form.comunidadeId = null;
         }
 
-        if (Array.isArray(receita.tags)) {
-            form.tags = receita.tags
+        const listaTagsReceita = receita.tags ?? receita.tag;
+        if (Array.isArray(listaTagsReceita)) {
+            form.tags = listaTagsReceita
                 .map(t => (typeof t === 'string' ? t : (t.nome_tag || t.nome || '')))
                 .map(t => t.replace(/^#+/, '').trim())
                 .filter(Boolean);
@@ -591,9 +592,10 @@ const preencherFormularioParaEdicao = async (id) => {
         if (Array.isArray(receita.ingredientes) && receita.ingredientes.length > 0) {
             form.ingredientes = receita.ingredientes.map(ing => {
                 let unidadeId = ing.id_unidade_medida ? Number(ing.id_unidade_medida) : '';
-                if (!unidadeId && ing.unidade_medida) {
+                const nomeUnidade = ing.unidade || ing.unidade_medida;
+                if (!unidadeId && nomeUnidade) {
                     const uniEncontrada = unidadesMedidaDisponiveis.value.find(
-                        u => u.nome.toLowerCase() === String(ing.unidade_medida).toLowerCase()
+                        u => u.nome.toLowerCase() === String(nomeUnidade).toLowerCase()
                     );
                     if (uniEncontrada) unidadeId = uniEncontrada.id;
                 }
@@ -706,7 +708,7 @@ const avancarParaEtapa2 = () => {
     erros.titulo = !form.titulo.trim();
     erros.descricao = !form.descricao.trim();
     erros.categoria = !form.categoriaId;
-    erros.tempo = !form.tempo || form.tempo <= 0;
+    erros.tempo = !form.tempo || !Number.isInteger(form.tempo) || form.tempo <= 0 || form.tempo > 720;
     erros.foto = !form.fotoUrl;
 
     if (erros.titulo || erros.descricao || erros.categoria || erros.tempo || erros.foto) {

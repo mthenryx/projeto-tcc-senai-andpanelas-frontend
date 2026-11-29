@@ -15,6 +15,14 @@
                                 <polyline points="12 19 5 12 12 5"></polyline>
                             </svg>
                         </button>
+                        <button class="share-btn" title="Compartilhar" aria-label="Compartilhar" @click="compartilharReceita">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
+                                <polyline points="16 6 12 2 8 6"></polyline>
+                                <line x1="12" y1="2" x2="12" y2="15"></line>
+                            </svg>
+                        </button>
                         <div class="category-badge" v-if="receita.categoria">
                             <span>{{ receita.categoria }}</span>
                         </div>
@@ -23,10 +31,13 @@
                     <div class="recipe-content-inner">
                         <div class="recipe-header-section">
                             <div class="title-and-owner-row">
+                                <div class="titulo-descricao-receita">
                                 <h1 class="recipe-title">{{ receita.titulo }}</h1>
+                                <p class="recipe-description">{{ receita.descricao }}</p>
+                                </div>
 
-                                <button v-if="ehUsuarioAtual && receita.id" class="edit-recipe-btn"
-                                    @click="irParaEdicaoReceita">
+                                <div v-if="ehUsuarioAtual && receita.id" class="acoes-receita">
+                                <button class="edit-recipe-btn" @click="irParaEdicaoReceita">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24"
                                         fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
                                         stroke-linejoin="round">
@@ -35,9 +46,21 @@
                                     </svg>
                                     <span>Editar receita</span>
                                 </button>
+                                <button class="delete-recipe-btn" :disabled="excluindoReceita" @click="excluirReceita">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24"
+                                        fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                        stroke-linejoin="round">
+                                        <polyline points="3 6 5 6 21 6"></polyline>
+                                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                                        <path d="M10 11v6"></path>
+                                        <path d="M14 11v6"></path>
+                                        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                                    </svg>
+                                    <span>{{ excluindoReceita ? 'Excluindo...' : 'Excluir receita' }}</span>
+                                </button>
+                                </div>
                             </div>
 
-                            <p class="recipe-description">{{ receita.descricao }}</p>
                             <p v-if="ehSugestaoChefinho" class="chefinho-preview-note">
                                 Sugestão do Chefinho · ainda não publicada no Entre Panelas
                             </p>
@@ -337,6 +360,31 @@
                 </div>
             </div>
         </transition>
+
+        <transition name="fade-popup">
+            <div v-if="confirmacaoExclusaoAberta" class="popup-sucesso-overlay">
+                <div class="popup-sucesso-card popup-confirmacao-exclusao">
+                    <p>Excluir esta receita?</p>
+                    <span class="popup-confirmacao-texto">Essa ação não pode ser desfeita.</span>
+                    <div class="popup-confirmacao-acoes">
+                        <button class="popup-botao-cancelar" :disabled="excluindoReceita" @click="cancelarExclusaoReceita">Cancelar</button>
+                        <button class="popup-botao-excluir" :disabled="excluindoReceita" @click="confirmarExclusaoReceita">
+                            {{ excluindoReceita ? 'Excluindo...' : 'Excluir' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </transition>
+
+        <transition name="fade-popup">
+            <div v-if="popupExclusao.aberto" class="popup-sucesso-overlay">
+                <div class="popup-sucesso-card">
+                    <img v-if="popupExclusao.tipo === 'sucesso'" src="/icon_ok.png" alt="Sucesso" class="popup-ok-icon" />
+                    <p>{{ popupExclusao.mensagem }}</p>
+                    <button v-if="popupExclusao.tipo === 'erro'" class="popup-botao-cancelar" @click="fecharPopupExclusao">Fechar</button>
+                </div>
+            </div>
+        </transition>
     </div>
 </template>
 
@@ -357,7 +405,8 @@ import {
     deleteSalvarReceita,
     getComentariosReceita,
     postComentarioReceita,
-    postSalvarSugestaoChefinho
+    postSalvarSugestaoChefinho,
+    deleteReceita
 } from '@/services/receitas';
 import { putComentario, deleteComentario } from '@/services/comentarios';
 import {
@@ -497,7 +546,7 @@ const carregarReceita = async (idReceita) => {
 
         const ingredientesFormatados = Array.isArray(dados.ingredientes)
             ? dados.ingredientes.map(ing => {
-                const unidade = ing.unidade_medida || MAPA_UNIDADE[ing.id_unidade_medida] || '';
+                const unidade = ing.unidade || ing.unidade_medida || MAPA_UNIDADE[ing.id_unidade_medida] || '';
                 return {
                     nome: ing.nome,
                     quantidade: `${ing.quantidade}${unidade ? ` ${unidade}` : ''}`
@@ -515,7 +564,7 @@ const carregarReceita = async (idReceita) => {
         if (usuarioAtual.value.id && autorId && Number(autorId) !== Number(usuarioAtual.value.id) && Number(autorId) !== CHEFINHO_ID) {
             try {
                 const segRes = await getSeguindoUsuario(usuarioAtual.value.id, { limite: 100 });
-                const listaSeg = segRes?.response?.dados || [];
+                const listaSeg = segRes?.response?.seguindo || segRes?.response?.dados || [];
                 jaSegueAutor = listaSeg.some(u => Number(u.id) === Number(autorId));
             } catch {
                 jaSegueAutor = false;
@@ -679,6 +728,59 @@ const irParaEdicaoReceita = () => {
         path: '/criar-receita',
         query: { editar: receita.value.id }
     });
+};
+
+const excluindoReceita = ref(false);
+
+const confirmacaoExclusaoAberta = ref(false);
+const popupExclusao = ref({ aberto: false, tipo: 'sucesso', mensagem: '' });
+
+const excluirReceita = () => {
+    if (!receita.value.id || excluindoReceita.value) return;
+    confirmacaoExclusaoAberta.value = true;
+};
+
+const cancelarExclusaoReceita = () => {
+    if (excluindoReceita.value) return;
+    confirmacaoExclusaoAberta.value = false;
+};
+
+const confirmarExclusaoReceita = async () => {
+    if (excluindoReceita.value) return;
+
+    excluindoReceita.value = true;
+    try {
+        await deleteReceita(receita.value.id);
+        confirmacaoExclusaoAberta.value = false;
+        popupExclusao.value = { aberto: true, tipo: 'sucesso', mensagem: 'Receita excluída com sucesso!' };
+        setTimeout(() => router.push('/perfil'), 1500);
+    } catch (erro) {
+        console.error('Erro ao excluir receita:', erro);
+        confirmacaoExclusaoAberta.value = false;
+        popupExclusao.value = {
+            aberto: true,
+            tipo: 'erro',
+            mensagem: erro.message || 'Não foi possível excluir a receita. Tente novamente.'
+        };
+    } finally {
+        excluindoReceita.value = false;
+    }
+};
+
+const fecharPopupExclusao = () => {
+    popupExclusao.value.aberto = false;
+};
+
+const compartilharReceita = () => {
+    if (navigator.share) {
+        navigator.share({
+            title: receita.value.titulo,
+            url: window.location.href
+        });
+    } else {
+        navigator.clipboard.writeText(window.location.href);
+        alert('Link copiado para a área de transferência!');
+    }
 };
 
 const dadosVideo = computed(() => {
@@ -937,8 +1039,7 @@ const getIconFilter = (tipo) => {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
+    gap: 16px;
 }
 
 .edit-recipe-btn {
@@ -961,6 +1062,54 @@ const getIconFilter = (tipo) => {
     background-color: var(--verde, #72bca5);
     border-color: var(--verde, #72bca5);
     color: #FFFFFF;
+}
+
+.titulo-descricao-receita {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.acoes-receita {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 0 0 auto;
+    width: 168px;
+}
+
+.acoes-receita .edit-recipe-btn,
+.acoes-receita .delete-recipe-btn {
+    width: 100%;
+    justify-content: center;
+    box-sizing: border-box;
+}
+
+.delete-recipe-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 12px;
+    border: 1px solid #EFEAE1;
+    background-color: #FAF8F5;
+    color: #a33a2c;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.delete-recipe-btn:hover:not(:disabled) {
+    background-color: #fbeaea;
+    border-color: #e6b8b5;
+}
+
+.delete-recipe-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 .coluna {
@@ -1026,6 +1175,29 @@ const getIconFilter = (tipo) => {
     background-color: #F7F4EC;
 }
 
+.share-btn {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    background-color: #FFFFFF;
+    border: 1px solid #EFEAE1;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: var(--marrom, #4A3E3D);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+    transition: background-color 0.2s;
+    z-index: 2;
+}
+
+.share-btn:hover {
+    background-color: #F7F4EC;
+}
+
 .category-badge {
     position: absolute;
     bottom: 20px;
@@ -1063,6 +1235,9 @@ const getIconFilter = (tipo) => {
     color: #2D241E;
     margin: 0;
     font-weight: 700;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .recipe-description {
@@ -1607,6 +1782,48 @@ const getIconFilter = (tipo) => {
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
 }
 
+.popup-confirmacao-exclusao {
+    min-width: 260px;
+}
+
+.popup-confirmacao-texto {
+    font-size: 13px;
+    color: #8A7F76;
+}
+
+.popup-confirmacao-acoes {
+    display: flex;
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.popup-botao-cancelar,
+.popup-botao-excluir {
+    padding: 8px 18px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid #EFEAE1;
+}
+
+.popup-botao-cancelar {
+    background-color: #FAF8F5;
+    color: #2D241E;
+}
+
+.popup-botao-excluir {
+    background-color: #a33a2c;
+    border-color: #a33a2c;
+    color: #FFFFFF;
+}
+
+.popup-botao-cancelar:disabled,
+.popup-botao-excluir:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 .popup-ok-icon {
     width: 48px;
     height: 48px;
@@ -1675,6 +1892,13 @@ const getIconFilter = (tipo) => {
     height: 34px;
   }
 
+  .share-btn {
+    top: 14px;
+    right: 14px;
+    width: 34px;
+    height: 34px;
+  }
+
   .category-badge {
     bottom: 14px;
     left: 14px;
@@ -1689,6 +1913,20 @@ const getIconFilter = (tipo) => {
 
   .recipe-title {
     font-size: 22px;
+  }
+
+  .title-and-owner-row {
+    flex-direction: column;
+  }
+
+  .acoes-receita {
+    width: 100%;
+    flex-direction: row;
+  }
+
+  .acoes-receita .edit-recipe-btn,
+  .acoes-receita .delete-recipe-btn {
+    flex: 1;
   }
 
   .recipe-description {

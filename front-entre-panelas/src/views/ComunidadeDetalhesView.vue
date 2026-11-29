@@ -651,10 +651,9 @@ const compartilhar = () => {
 }
 
 .icone-estendido-marrom {
-    width: 14px;
-    height: 14px;
+    width: 20px;
     object-fit: contain;
-    filter: brightness(0) saturate(100%) invert(44%) sepia(13%) saturate(1062%) hue-rotate(345deg) brightness(93%) contrast(87%);
+    filter: brightness(0) invert(1);
 }
 
 .conteudo-principal {
@@ -960,6 +959,17 @@ const compartilhar = () => {
     height: 40px;
     width: 100%;
     border-radius: 15px;
+}
+
+@media (max-width: 768px) {
+    .corpo {
+        flex-direction: column;
+    }
+
+    .coluna {
+        width: 100%;
+        margin-left: 0;
+    }
 }
 
 @media (max-width: 480px) {

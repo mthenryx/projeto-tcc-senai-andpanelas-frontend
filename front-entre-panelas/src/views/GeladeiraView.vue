@@ -115,8 +115,8 @@
                             <div class="texto-aviso-compat">
                                 <strong>
                                     {{
-                                        receitasCompativeis.length > 0
-                                            ? `Encontrei ${receitasCompativeis.length} receitas compatíveis!`
+                                        receitasClassificadas.length > 0
+                                            ? `Encontrei ${receitasClassificadas.length} receitas compatíveis!`
                                             : 'Nenhuma receita compatível encontrada'
                                     }}
                                 </strong>
@@ -336,14 +336,9 @@ const buscarDetalhesReceitaPorId = async (id) => {
 }
 
 const MAPA_CATEGORIA_REFEICAO = {
-    'cafe da manha': ['cafe'],
-    'almoco': ['almoco'],
-    'janta': ['jantar'],
-    'salada': ['almoco', 'jantar'],
-    'sopa': ['almoco', 'jantar'],
-    'sobremesa': ['almoco', 'jantar'],
-    'lanche': ['cafe', 'jantar'],
-    'bebida': ['cafe', 'almoco', 'jantar']
+    'cafe da manha': 'cafe',
+    'almoco': 'almoco',
+    'janta': 'jantar'
 }
 
 const classificarTiposRefeicao = (categoriasRaw) => {
@@ -351,15 +346,10 @@ const classificarTiposRefeicao = (categoriasRaw) => {
         ? categoriasRaw.map(c => typeof c === 'string' ? c : (c?.categoria || c?.nome || ''))
         : (typeof categoriasRaw === 'string' ? [categoriasRaw] : [])
 
-    const tipos = new Set()
+    const normalizadas = lista.map(cat => normalizarTexto(cat))
+    const chave = Object.keys(MAPA_CATEGORIA_REFEICAO).find(k => normalizadas.some(norm => norm.includes(k)))
 
-    lista.forEach((cat) => {
-        const norm = normalizarTexto(cat)
-        const chave = Object.keys(MAPA_CATEGORIA_REFEICAO).find(k => norm.includes(k))
-        if (chave) MAPA_CATEGORIA_REFEICAO[chave].forEach(t => tipos.add(t))
-    })
-
-    return Array.from(tipos)
+    return chave ? [MAPA_CATEGORIA_REFEICAO[chave]] : []
 }
 
 const normalizarReceitaCompativel = async (item) => {
@@ -377,7 +367,8 @@ const normalizarReceitaCompativel = async (item) => {
     }
 
     const autorNome = recCompleta?.usuario?.nome || recCompleta?.autor_nome || 'Chef'
-    const porcaoNum = Number(recCompleta?.id_porcao || recCompleta?.porcoes || 1)
+    const porcaoRaw = Array.isArray(recCompleta?.porcao) ? recCompleta.porcao[0] : recCompleta?.porcao
+    const porcaoNum = Number(porcaoRaw?.numero_porcao ?? recCompleta?.porcoes ?? 1) || 1
     const tiposRefeicao = classificarTiposRefeicao(recCompleta?.categorias || recCompleta?.categoria)
     const percentual = Math.round(Number(item?.compatibilidade_percentual ?? item?.compatibilidade ?? recCompleta?.compatibilidade_percentual ?? recCompleta?.compatibilidade ?? 0))
 
@@ -393,6 +384,7 @@ const normalizarReceitaCompativel = async (item) => {
             : Number(recCompleta?.qtd_comentarios ?? 0),
         autorNome,
         authorIniciais: obterIniciais(autorNome),
+        autorFotoUrl: recCompleta?.usuario?.foto_perfil || recCompleta?.autor_foto_url || '',
         dificuldade: mapearDificuldade(recCompleta?.id_dificuldade),
         salvo: Boolean(recCompleta?.salvo_pelo_usuario ?? recCompleta?.eh_salva_pelo_usuario ?? recCompleta?.salvo),
         tiposRefeicao,
@@ -401,6 +393,8 @@ const normalizarReceitaCompativel = async (item) => {
         imagemUrl: recCompleta?.foto || recCompleta?.imagem_url || ''
     }
 }
+
+const receitasClassificadas = computed(() => receitasCompativeis.value.filter(r => r.tiposRefeicao.length > 0))
 
 const contagemPorRefeicao = computed(() => ({
     cafe: receitasCompativeis.value.filter(r => r.tiposRefeicao.includes('cafe')).length,

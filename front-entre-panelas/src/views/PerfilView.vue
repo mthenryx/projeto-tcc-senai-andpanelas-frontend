@@ -58,11 +58,11 @@
                             <span class="estatistica-valor">{{ formatarContador(usuario.quantidadeReceitas) }}</span>
                             <span class="estatistica-label">Receitas</span>
                         </div>
-                        <div class="estatistica-item">
+                        <div class="estatistica-item estatistica-clicavel" @click="abrirListaSeguidos('seguidores')">
                             <span class="estatistica-valor">{{ formatarContador(usuario.quantidadeSeguidores) }}</span>
                             <span class="estatistica-label">Seguidores</span>
                         </div>
-                        <div class="estatistica-item">
+                        <div class="estatistica-item estatistica-clicavel" @click="abrirListaSeguidos('seguindo')">
                             <span class="estatistica-valor">{{ formatarContador(usuario.quantidadeSeguindo) }}</span>
                             <span class="estatistica-label">Seguindo</span>
                         </div>
@@ -162,6 +162,26 @@
                 </template>
             </div>
         </main>
+
+        <div v-if="listaSeguidos.aberta" class="overlay-lista-seguidos" @click.self="fecharListaSeguidos">
+            <div class="card-lista-seguidos">
+                <div class="cabecalho-lista-seguidos">
+                    <h3>{{ listaSeguidos.titulo }}</h3>
+                    <button class="fechar-lista-seguidos" @click="fecharListaSeguidos" aria-label="Fechar">✕</button>
+                </div>
+                <p v-if="listaSeguidos.carregando" class="estado-vazio">Carregando...</p>
+                <p v-else-if="listaSeguidos.itens.length === 0" class="estado-vazio">Nenhum usuário encontrado.</p>
+                <div v-else class="itens-lista-seguidos">
+                    <div v-for="item in listaSeguidos.itens" :key="item.id" class="item-lista-seguidos" @click="abrirPerfilDaLista(item.id)">
+                        <UserAvatar :fotoUrl="item.fotoUrl" :nome="item.nome" :iniciais="gerarIniciais(item.nome)" tamanho="40" />
+                        <div class="texto-item-lista-seguidos">
+                            <span class="nome-item-lista-seguidos">{{ item.nome }}</span>
+                            <span class="username-item-lista-seguidos">@{{ item.username }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 </template>
 
@@ -176,7 +196,9 @@ import {
     getUsuarioLogado,
     getReceitasUsuario,
     getReceitasSalvasUsuario,
-    getComunidadesUsuario
+    getComunidadesUsuario,
+    getSeguidoresUsuario,
+    getSeguindoUsuario
 } from '@/services/usuarios'
 import { postSalvarReceita, deleteDesalvarReceita } from '@/services/interacoes'
 
@@ -196,6 +218,47 @@ const usuario = ref({
     quantidadeSeguidores: 0,
     quantidadeSeguindo: 0
 })
+
+const listaSeguidos = ref({ aberta: false, tipo: '', titulo: '', itens: [], carregando: false })
+
+const abrirListaSeguidos = async (tipo) => {
+    listaSeguidos.value = {
+        aberta: true,
+        tipo,
+        titulo: tipo === 'seguidores' ? 'Seguidores' : 'Seguindo',
+        itens: [],
+        carregando: true
+    }
+
+    try {
+        const res = tipo === 'seguidores'
+            ? await getSeguidoresUsuario(meuId.value)
+            : await getSeguindoUsuario(meuId.value)
+        const lista = tipo === 'seguidores' ? res?.response?.seguidores : res?.response?.seguindo
+
+        listaSeguidos.value.itens = Array.isArray(lista)
+            ? lista.map(u => ({
+                id: u.id,
+                nome: u.nome ?? u.nome_completo ?? '',
+                username: u.username ?? u.nome_usuario ?? '',
+                fotoUrl: u.foto_perfil ?? u.foto_url ?? ''
+            }))
+            : []
+    } catch (erro) {
+        console.error('Erro ao listar seguidores:', erro)
+    } finally {
+        listaSeguidos.value.carregando = false
+    }
+}
+
+const fecharListaSeguidos = () => {
+    listaSeguidos.value.aberta = false
+}
+
+const abrirPerfilDaLista = (id) => {
+    fecharListaSeguidos()
+    router.push({ path: '/others-perfil', query: { id } })
+}
 
 const receitasCriadas = ref([])
 const receitasSalvas = ref([])
@@ -543,6 +606,89 @@ const irParaComunidade = (id) => {
     display: flex;
     gap: 32px;
     margin-top: 12px;
+}
+
+.estatistica-clicavel {
+    cursor: pointer;
+}
+
+.overlay-lista-seguidos {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(0, 0, 0, 0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 16px;
+    box-sizing: border-box;
+}
+
+.card-lista-seguidos {
+    background-color: #FFFFFF;
+    border-radius: 16px;
+    width: 100%;
+    max-width: 420px;
+    max-height: 70vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.cabecalho-lista-seguidos {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid #EFEAE1;
+}
+
+.cabecalho-lista-seguidos h3 {
+    margin: 0;
+    font-size: 18px;
+    color: #2D241E;
+}
+
+.fechar-lista-seguidos {
+    background: none;
+    border: none;
+    font-size: 16px;
+    cursor: pointer;
+    color: #2D241E;
+}
+
+.itens-lista-seguidos {
+    overflow-y: auto;
+    padding: 8px 0;
+}
+
+.item-lista-seguidos {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 20px;
+    cursor: pointer;
+    height: 80px;
+    width: 100px;
+}
+
+.item-lista-seguidos:hover {
+    background-color: #FAF8F5;
+}
+
+.texto-item-lista-seguidos {
+    display: flex;
+    flex-direction: column;
+}
+
+.nome-item-lista-seguidos {
+    font-weight: 600;
+    color: #2D241E;
+}
+
+.username-item-lista-seguidos {
+    font-size: 13px;
+    color: #8A7F76;
 }
 
 .estatistica-item {

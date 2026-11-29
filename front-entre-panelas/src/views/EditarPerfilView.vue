@@ -703,6 +703,10 @@ const salvarPerfil = async () => {
         background-repeat: no-repeat;
     }
 
+    .banner-edicao[style*="background-image"]::before {
+        display: none;
+    }
+
     .botao-alterar-capa {
         background-color: #f7f3ed;
         border: 1px solid #efeae1;

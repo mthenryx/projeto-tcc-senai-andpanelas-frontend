@@ -48,7 +48,7 @@
                                             membros
                                         </span>
                                         <span>
-                                            <img src="../../public/icon_fileira.png" alt="fileira de receitas">
+                                            <img src="../../public/icon_fileira.png" alt="fileira de receitas" class="icon_fileira">
                                             {{ comunidadeDestaque.quantidade_receitas }} 
                                             receitas
                                         </span>
@@ -390,6 +390,11 @@ const arrastar = (e) => {
     color: var(--marrom);
     margin: 0;
     font-weight: 700;
+}
+
+.icon_fileira {
+    width: 20px;
+    height: auto;
 }
 
 .btn-criar-topo {
