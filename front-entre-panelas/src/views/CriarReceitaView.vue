@@ -304,7 +304,8 @@ import {
 } from '@/services/receitas';
 import {
     getListarCategorias,
-    getListarTags
+    getListarTags,
+    getListarUnidadesMedida
 } from '@/services/catalogo';
 
 const router = useRouter();
@@ -356,7 +357,11 @@ const UNIDADES_PADRAO = [
     { id: 2, nome: 'kg' },
     { id: 3, nome: 'ml' },
     { id: 4, nome: 'L' },
-    { id: 5, nome: 'un' }
+    { id: 5, nome: 'un' },
+    { id: 6, nome: 'xícara' },
+    { id: 7, nome: 'colher de sopa' },
+    { id: 8, nome: 'colher de chá' },
+    { id: 9, nome: 'fatia' }
 ];
 
 const categoriasDisponiveis = ref([]);
@@ -412,12 +417,14 @@ const extrairLista = (res) => {
     if (Array.isArray(res)) return res;
     if (Array.isArray(res?.response?.dados)) return res.response.dados;
     if (Array.isArray(res?.response?.categoria)) return res.response.categoria;
+    if (Array.isArray(res?.response?.unidade_medida)) return res.response.unidade_medida;
     if (Array.isArray(res?.response?.tag)) return res.response.tag;
     if (Array.isArray(res?.response?.comunidade)) return res.response.comunidade;
     if (Array.isArray(res?.response?.categoriaPrincipal)) return res.response.categoriaPrincipal;
     if (Array.isArray(res?.response)) return res.response;
     if (Array.isArray(res?.dados)) return res.dados;
     if (Array.isArray(res?.categoria)) return res.categoria;
+    if (Array.isArray(res?.unidade_medida)) return res.unidade_medida;
     if (Array.isArray(res?.tag)) return res.tag;
     if (Array.isArray(res?.comunidade)) return res.comunidade;
     if (Array.isArray(res?.categorias)) return res.categorias;
@@ -486,18 +493,32 @@ const obterIdUsuarioAtual = () => {
 const carregarOpcoesDaApi = async () => {
     usuarioLogadoId.value = obterIdUsuarioAtual();
 
-    const [catRes, tagsRes, comRes] = await Promise.all([
+    const [catRes, tagsRes, comRes, unidadesRes] = await Promise.all([
         getListarCategorias().catch(() => null),
         getListarTags({ limite: 50 }).catch(() => null),
-        getMinhasComunidades().catch(() => null)
+        getMinhasComunidades().catch(() => null),
+        getListarUnidadesMedida().catch(() => null)
     ]);
 
     const listaCategorias = extrairLista(catRes);
     if (listaCategorias.length > 0) {
-        categoriasDisponiveis.value = listaCategorias.map(c => ({
-            id: Number(c.id),
-            nome: c.categoria || c.nome
-        }));
+        categoriasDisponiveis.value = listaCategorias
+            .map(c => ({
+                id: Number(c.id),
+                nome: c.categoria || c.nome
+            }))
+            .filter(c => Number.isInteger(c.id) && c.id > 0 && c.nome);
+    }
+
+    const listaUnidades = extrairLista(unidadesRes);
+    if (listaUnidades.length > 0) {
+        unidadesMedidaDisponiveis.value = listaUnidades
+            .map(unidade => ({
+                id: Number(unidade.id),
+                nome: unidade.unidade || unidade.nome
+            }))
+            .filter(unidade => Number.isInteger(unidade.id) && unidade.id > 0 && unidade.nome)
+            .sort((a, b) => a.id - b.id);
     }
 
     const listaTags = extrairLista(tagsRes);

@@ -416,6 +416,7 @@ import {
     postDeixarSeguirUsuario
 } from '@/services/usuarios';
 import { postAdicionarReceitaListaCompras } from '@/services/listaCompras';
+import { getListarUnidadesMedida } from '@/services/catalogo';
 
 const route = useRoute();
 const router = useRouter();
@@ -423,7 +424,27 @@ const router = useRouter();
 const CHEFINHO_ID = 1;
 const MAPA_CUSTO = { 1: 'Econômico', 2: 'Moderado', 3: 'Alto' };
 const MAPA_DIFICULDADE = { 1: 'Fácil', 2: 'Médio', 3: 'Difícil' };
-const MAPA_UNIDADE = { 1: 'g', 2: 'kg', 3: 'ml', 4: 'L', 5: 'un' };
+const unidadesMedidaPorId = ref({ 1: 'g', 2: 'kg', 3: 'ml', 4: 'L', 5: 'un', 6: 'xícara', 7: 'colher de sopa', 8: 'colher de chá', 9: 'fatia' });
+
+const carregarUnidadesMedida = async () => {
+    try {
+        const res = await getListarUnidadesMedida();
+        const lista = res?.response?.unidade_medida
+            || res?.response?.dados
+            || res?.unidade_medida
+            || [];
+
+        if (Array.isArray(lista) && lista.length > 0) {
+            unidadesMedidaPorId.value = Object.fromEntries(
+                lista
+                    .map(unidade => [Number(unidade.id), unidade.unidade || unidade.nome])
+                    .filter(([id, nome]) => Number.isInteger(id) && id > 0 && nome)
+            );
+        }
+    } catch (erro) {
+        console.error('Erro ao carregar unidades de medida:', erro);
+    }
+};
 
 const gerarIniciais = (nome) => {
     if (!nome) return 'US';
@@ -546,7 +567,7 @@ const carregarReceita = async (idReceita) => {
 
         const ingredientesFormatados = Array.isArray(dados.ingredientes)
             ? dados.ingredientes.map(ing => {
-                const unidade = ing.unidade || ing.unidade_medida || MAPA_UNIDADE[ing.id_unidade_medida] || '';
+                const unidade = ing.unidade || ing.unidade_medida || unidadesMedidaPorId.value[ing.id_unidade_medida] || '';
                 return {
                     nome: ing.nome,
                     quantidade: `${ing.quantidade}${unidade ? ` ${unidade}` : ''}`
@@ -644,7 +665,7 @@ const carregarSugestaoChefinho = () => {
 
         const ingredientesFormatados = sugestao.ingredientes.map((item) => {
             const unidadeRecebida = String(item.id_unidade_medida ?? '').trim();
-            const unidade = MAPA_UNIDADE[Number(unidadeRecebida)] || unidadeRecebida;
+            const unidade = unidadesMedidaPorId.value[Number(unidadeRecebida)] || unidadeRecebida;
             return {
                 nome: String(item.nome || 'Ingrediente'),
                 quantidade: `${String(item.quantidade ?? '').trim()}${unidade ? ` ${unidade}` : ''}`.trim()
@@ -709,7 +730,10 @@ const carregarRotaReceita = async () => {
 };
 
 onMounted(async () => {
-    await carregarUsuarioAtual();
+    await Promise.all([
+        carregarUsuarioAtual(),
+        carregarUnidadesMedida()
+    ]);
     await carregarRotaReceita();
 });
 

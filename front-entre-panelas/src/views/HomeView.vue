@@ -193,6 +193,7 @@ import {
     postSalvarReceita,
     deleteSalvarReceita
 } from '@/services/receitas';
+import { getListarCategorias } from '@/services/catalogo';
 
 const router = useRouter();
 
@@ -353,15 +354,6 @@ const carregarFeedReceitas = async () => {
     }
 };
 
-const GRUPOS_CATEGORIAS = [
-    { titulo: 'Almoço e Jantar', ids: [2, 3] },
-    { titulo: 'Café da manhã e Lanche', ids: [1, 5] },
-    { titulo: 'Sobremesa', ids: [4] },
-    { titulo: 'Sopa', ids: [6] },
-    { titulo: 'Salada', ids: [7] },
-    { titulo: 'Bebida', ids: [8] }
-];
-
 const categoriasPopulares = ref([]);
 const popularesJaCarregado = ref(false);
 
@@ -370,27 +362,39 @@ const carregarCategoriasPopulares = async () => {
     carregandoPopulares.value = true;
 
     try {
-        const resultados = await Promise.all(
-            GRUPOS_CATEGORIAS.map(async (grupo) => {
-                const respostas = await Promise.all(
-                    grupo.ids.map(idCat =>
-                        getBuscarReceitasPorCategoria({ id_categoria: idCat, limite: 4 }).catch(() => null)
-                    )
-                );
+        const categoriasRes = await getListarCategorias();
+        const listaCategorias = categoriasRes?.response?.categoria
+            || categoriasRes?.response?.dados
+            || categoriasRes?.categoria
+            || [];
 
+        if (!Array.isArray(listaCategorias) || listaCategorias.length === 0) {
+            categoriasPopulares.value = [];
+            popularesJaCarregado.value = true;
+            return;
+        }
+
+        const categoriasValidas = listaCategorias
+            .map(categoria => ({
+                id: Number(categoria.id),
+                titulo: categoria.categoria || categoria.nome
+            }))
+            .filter(categoria => Number.isInteger(categoria.id) && categoria.id > 0 && categoria.titulo);
+
+        const resultados = await Promise.all(
+            categoriasValidas.map(async (categoria) => {
+                const resposta = await getBuscarReceitasPorCategoria({ id_categoria: categoria.id }).catch(() => null);
                 const mapaUnico = new Map();
-                respostas.forEach(res => {
-                    const lista = extrairListaReceitas(res);
-                    lista.forEach(item => {
-                        if (!mapaUnico.has(item.id)) {
-                            mapaUnico.set(item.id, normalizarReceita(item));
-                        }
-                    });
+                extrairListaReceitas(resposta).forEach(item => {
+                    if (!mapaUnico.has(item.id)) {
+                        const receita = normalizarReceita(item);
+                        if (receita) mapaUnico.set(item.id, receita);
+                    }
                 });
 
                 return {
-                    titulo: grupo.titulo,
-                    ids: grupo.ids,
+                    titulo: categoria.titulo,
+                    ids: [categoria.id],
                     receitas: Array.from(mapaUnico.values()).slice(0, 4)
                 };
             })
@@ -416,7 +420,7 @@ const verTodasCategoria = async (grupoCategoria) => {
     try {
         const respostas = await Promise.all(
             grupoCategoria.ids.map(idCat =>
-                getBuscarReceitasPorCategoria({ id_categoria: idCat, limite: 50 }).catch(() => null)
+                getBuscarReceitasPorCategoria({ id_categoria: idCat }).catch(() => null)
             )
         );
 

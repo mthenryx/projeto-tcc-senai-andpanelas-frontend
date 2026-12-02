@@ -211,7 +211,6 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import BarraNavegacao from '@/components/BarraNavegacao.vue';
 import { authService } from '@/services/authService';
-import { getBuscarReceita } from '@/services/receitas';
 import {
     getListaComprasReceitas,
     getListaComprasDaReceita,
@@ -219,6 +218,7 @@ import {
     deleteItemListaCompras,
     deleteTodosListaCompras
 } from '@/services/listaCompras';
+import { getListarUnidadesMedida } from '@/services/catalogo';
 
 const router = useRouter();
 const STORAGE_MANUAIS_KEY = 'entrepanelas_lista_compras_manuais';
@@ -229,7 +229,11 @@ const UNIDADES_MEDIDA = [
     { id: 2, nome: 'kg' },
     { id: 3, nome: 'ml' },
     { id: 4, nome: 'L' },
-    { id: 5, nome: 'un' }
+    { id: 5, nome: 'un' },
+    { id: 6, nome: 'xícara' },
+    { id: 7, nome: 'colher de sopa' },
+    { id: 8, nome: 'colher de chá' },
+    { id: 9, nome: 'fatia' }
 ];
 
 const abaFiltro = ref('todos');
@@ -265,26 +269,85 @@ const extrairLista = (res) => {
     return [];
 };
 
-const mapearUnidadeMedida = (idUnidade) => {
-    const idNum = Number(idUnidade);
-    const encontrada = UNIDADES_MEDIDA.find(u => u.id === idNum);
-    return encontrada ? encontrada.nome : '';
-};
-
 const extrairUnidadeTexto = (valor) => {
     if (valor === null || valor === undefined) return '';
     if (typeof valor === 'object') {
-        return String(valor.unidade ?? valor.sigla ?? valor.nome ?? valor.medida ?? '').trim();
+        return String(valor.unidade ?? valor.unidade_medida ?? valor.sigla ?? valor.nome ?? valor.medida ?? '').trim();
     }
     return String(valor).trim();
 };
 
-const extrairDadosReceita = (resposta) => {
-    const dados = resposta?.response;
-    if (Array.isArray(dados)) return dados[0] || {};
-    if (Array.isArray(dados?.receita)) return dados.receita[0] || {};
-    if (Array.isArray(dados?.dados)) return dados.dados[0] || {};
-    return dados?.receita ?? dados?.dados ?? resposta?.receita ?? resposta?.dados ?? dados ?? {};
+const mapearUnidadeMedida = (idUnidade) => {
+    const idNum = Number(idUnidade);
+    const encontrada = unidadesMedida.value.find(u => u.id === idNum);
+    return encontrada ? encontrada.nome : '';
+};
+
+const escaparRegex = (valor) => String(valor).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const separarQuantidadeUnidade = (quantidadeValor, unidadeInformada, idUnidade) => {
+    let quantidade = String(quantidadeValor ?? '').trim();
+    const textoUnidade = extrairUnidadeTexto(unidadeInformada);
+    let unidade = (textoUnidade && /^\d+$/.test(textoUnidade) ? mapearUnidadeMedida(textoUnidade) : textoUnidade)
+        || mapearUnidadeMedida(idUnidade);
+
+    if (!unidade && quantidade) {
+        const unidadesOrdenadas = [...unidadesMedida.value]
+            .filter(item => item.nome)
+            .sort((a, b) => b.nome.length - a.nome.length);
+        const unidadeEncontrada = unidadesOrdenadas.find(item => {
+            const regex = new RegExp(`\\s*${escaparRegex(item.nome)}\\s*$`, 'i');
+            return regex.test(quantidade);
+        });
+        if (unidadeEncontrada) unidade = unidadeEncontrada.nome;
+    }
+
+    if (unidade && quantidade) {
+        const regexUnidade = new RegExp(`\\s*${escaparRegex(unidade)}\\s*$`, 'i');
+        quantidade = quantidade.replace(regexUnidade, '').trim();
+    }
+
+    return {
+        quantidade: quantidade || '1',
+        unidade
+    };
+};
+
+const normalizarItemManual = (item) => {
+    const dadosQuantidade = separarQuantidadeUnidade(
+        item?.quantidade,
+        item?.unidade,
+        item?.id_unidade_medida
+    );
+
+    return {
+        ...item,
+        quantidade: dadosQuantidade.quantidade,
+        unidade: dadosQuantidade.unidade,
+        id_unidade_medida: Number(item?.id_unidade_medida) || null
+    };
+};
+
+const carregarUnidadesMedida = async () => {
+    try {
+        const res = await getListarUnidadesMedida();
+        const lista = res?.response?.unidade_medida
+            || res?.response?.dados
+            || res?.unidade_medida
+            || [];
+
+        if (Array.isArray(lista) && lista.length > 0) {
+            unidadesMedida.value = lista
+                .map(unidade => ({
+                    id: Number(unidade.id),
+                    nome: unidade.unidade || unidade.nome
+                }))
+                .filter(unidade => Number.isInteger(unidade.id) && unidade.id > 0 && unidade.nome)
+                .sort((a, b) => a.id - b.id);
+        }
+    } catch (erro) {
+        console.error('Erro ao carregar unidades de medida:', erro);
+    }
 };
 
 const classificarCategoria = (nomeIngrediente) => {
@@ -309,7 +372,7 @@ const lerItensManuaisLocais = () => {
     try {
         const salvo = localStorage.getItem(STORAGE_MANUAIS_KEY);
         const parsed = salvo ? JSON.parse(salvo) : [];
-        return Array.isArray(parsed) ? parsed : [];
+        return Array.isArray(parsed) ? parsed.map(normalizarItemManual) : [];
     } catch {
         return [];
     }
@@ -366,24 +429,8 @@ const carregarListaCompras = async () => {
         const gruposDeItens = await Promise.all(
             receitasNormalizadas.map(async (rec) => {
                 try {
-                    const [resItens, resReceita] = await Promise.all([
-                        getListaComprasDaReceita(rec.id, { status: 'Todos' }),
-                        getBuscarReceita(rec.id).catch(() => null)
-                    ]);
+                    const resItens = await getListaComprasDaReceita(rec.id, { status: 'Todos' });
                     const listaItens = extrairLista(resItens);
-                    const dadosReceita = extrairDadosReceita(resReceita);
-                    const ingredientesReceita = Array.isArray(dadosReceita?.ingredientes)
-                        ? dadosReceita.ingredientes
-                        : (Array.isArray(dadosReceita?.ingrediente) ? dadosReceita.ingrediente : []);
-                    const unidadesPorIngrediente = new Map();
-                    ingredientesReceita.forEach((ingrediente) => {
-                        const idIngrediente = Number(ingrediente.id_ingrediente ?? ingrediente.id);
-                        const unidadeIngrediente = extrairUnidadeTexto(ingrediente.unidade_medida)
-                            || extrairUnidadeTexto(ingrediente.unidade);
-                        if (Number.isInteger(idIngrediente) && idIngrediente > 0 && unidadeIngrediente) {
-                            unidadesPorIngrediente.set(idIngrediente, unidadeIngrediente);
-                        }
-                    });
 
                     return listaItens.map((item) => {
                         const nomeItem = String(item.nome || item.nome_ingrediente || '').trim();
@@ -391,23 +438,19 @@ const carregarListaCompras = async () => {
                         const comprado =
                             Number(item.id_status) === 1 ||
                             String(item.status || '').toLowerCase() === 'comprado';
-                        const idIngrediente = Number(item.id_ingrediente ?? item.ingrediente_id ?? item.id);
-                        const unidade = extrairUnidadeTexto(item.unidade_medida)
-                            || extrairUnidadeTexto(item.unidade)
-                            || unidadesPorIngrediente.get(idIngrediente)
-                            || mapearUnidadeMedida(item.id_unidade_medida);
-                        const quantidadeBase = String(item.quantidade ?? '').trim();
-                        const quantidadeFormatada = quantidadeBase && unidade && !quantidadeBase.toLowerCase().endsWith(unidade.toLowerCase())
-                            ? `${quantidadeBase} ${unidade}`
-                            : (quantidadeBase || (unidade ? `1 ${unidade}` : '1'));
+                        const dadosQuantidade = separarQuantidadeUnidade(
+                            item.quantidade,
+                            item.unidade_medida ?? item.unidade,
+                            item.id_unidade_medida
+                        );
 
                         return {
                             id: Number(item.id),
                             receitaId: rec.id,
                             nome: nomeItem,
-                            quantidade: quantidadeFormatada,
-                            unidade,
-                            id_unidade_medida: item.id_unidade_medida ? Number(item.id_unidade_medida) : null,
+                            quantidade: dadosQuantidade.quantidade,
+                            unidade: dadosQuantidade.unidade,
+                            id_unidade_medida: Number(item.id_unidade_medida) || null,
                             categoria: classif.categoria,
                             icone: classif.icone,
                             comprado,
@@ -435,7 +478,10 @@ const carregarListaCompras = async () => {
     }
 };
 
-onMounted(carregarListaCompras);
+onMounted(async () => {
+    await carregarUnidadesMedida();
+    await carregarListaCompras();
+});
 
 const validarQuantidade = () => {
     if (novaQuantidade.value > 1000) novaQuantidade.value = 1000;
@@ -550,18 +596,18 @@ const adicionarItemManual = () => {
 
     if (erroNome.value || erroUnidade.value || erroQtd.value) return;
 
-    const unidadeSelecionada = UNIDADES_MEDIDA.find(
+    const unidadeSelecionada = unidadesMedida.value.find(
         u => u.id === Number(novaUnidadeMedidaId.value)
     );
     const nomeUnidade = unidadeSelecionada ? unidadeSelecionada.nome : '';
-    const qtdStr = `${novaQuantidade.value} ${nomeUnidade}`.trim();
     const classif = classificarCategoria(novoItemNome.value);
 
     itensLista.value.push({
         id: `manual-${Date.now()}`,
         receitaId: null,
         nome: novoItemNome.value.trim(),
-        quantidade: qtdStr,
+        quantidade: String(novaQuantidade.value),
+        unidade: nomeUnidade,
         id_unidade_medida: unidadeSelecionada ? unidadeSelecionada.id : null,
         categoria: classif.categoria,
         icone: classif.icone,
@@ -644,7 +690,7 @@ const copiarListaCompleta = () => {
         textoFormatado += `📁 *${cat.toUpperCase()}*\n`;
         itens.forEach(i => {
             const status = i.comprado ? '✅' : '⭕';
-            textoFormatado += `${status} ${i.nome} - ${i.quantidade}\n`;
+            textoFormatado += `${status} ${i.nome} - ${i.quantidade}${i.unidade ? ` ${i.unidade}` : ''}\n`;
         });
         textoFormatado += '\n';
     }

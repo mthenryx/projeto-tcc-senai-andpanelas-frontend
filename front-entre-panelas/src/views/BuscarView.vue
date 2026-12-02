@@ -510,15 +510,30 @@ const abrirPerfilUsuario = (userId) => {
 };
 
 const ESTILOS_CATEGORIAS = {
-    1: { icon: '☕', bg: '#FCECDA' },
-    2: { icon: '🥗', bg: '#E3F4ED' },
-    3: { icon: '🌙', bg: '#EFEBE8' },
-    4: { icon: '🍰', bg: '#FDE69E' },
-    5: { icon: '🥪', bg: '#FCECDA' },
-    6: { icon: '🍲', bg: '#EFEBE8' },
-    7: { icon: '🥬', bg: '#E3F4ED' },
-    8: { icon: '🥤', bg: '#FDE0E0' }
+    'cafe da manha': { icon: '☕', bg: '#FCECDA' },
+    'almoco': { icon: '🥗', bg: '#E3F4ED' },
+    'jantar': { icon: '🌙', bg: '#EFEBE8' },
+    'sobremesa': { icon: '🍰', bg: '#FDE69E' },
+    'lanche': { icon: '🥪', bg: '#FCECDA' },
+    'sopa': { icon: '🍲', bg: '#EFEBE8' },
+    'salada': { icon: '🥬', bg: '#E3F4ED' },
+    'doces': { icon: '🍬', bg: '#FDE0E0' },
+    'bolos e tortas': { icon: '🎂', bg: '#FDE69E' },
+    'salgados': { icon: '🥟', bg: '#FCECDA' },
+    'molho': { icon: '🥣', bg: '#EFEBE8' },
+    'paes': { icon: '🍞', bg: '#FCECDA' },
+    'fitness': { icon: '🥑', bg: '#E3F4ED' },
+    'vegetarianas': { icon: '🥕', bg: '#E3F4ED' },
+    'veganas': { icon: '🌱', bg: '#E3F4ED' },
+    'petiscos': { icon: '🍢', bg: '#FDE69E' },
+    'bebida': { icon: '🥤', bg: '#FDE0E0' }
 };
+
+const normalizarNomeCategoria = (nome) => String(nome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('pt-BR')
+    .trim();
 
 const categorias = ref([
     { id: 1, nome: 'Café da manhã', icon: '☕', bg: '#FCECDA' },
@@ -528,7 +543,16 @@ const categorias = ref([
     { id: 5, nome: 'Lanche', icon: '🥪', bg: '#FCECDA' },
     { id: 6, nome: 'Sopa', icon: '🍲', bg: '#EFEBE8' },
     { id: 7, nome: 'Salada', icon: '🥬', bg: '#E3F4ED' },
-    { id: 8, nome: 'Bebida', icon: '🥤', bg: '#FDE0E0' }
+    { id: 8, nome: 'Doces', icon: '🍬', bg: '#FDE0E0' },
+    { id: 9, nome: 'Bolos e tortas', icon: '🎂', bg: '#FDE69E' },
+    { id: 10, nome: 'Salgados', icon: '🥟', bg: '#FCECDA' },
+    { id: 11, nome: 'Molho', icon: '🥣', bg: '#EFEBE8' },
+    { id: 12, nome: 'Pães', icon: '🍞', bg: '#FCECDA' },
+    { id: 13, nome: 'Fitness', icon: '🥑', bg: '#E3F4ED' },
+    { id: 14, nome: 'Vegetarianas', icon: '🥕', bg: '#E3F4ED' },
+    { id: 15, nome: 'Veganas', icon: '🌱', bg: '#E3F4ED' },
+    { id: 16, nome: 'Petiscos', icon: '🍢', bg: '#FDE69E' },
+    { id: 17, nome: 'Bebida', icon: '🥤', bg: '#FDE0E0' }
 ]);
 
 const buscaReceitaAtiva = ref(false);
@@ -630,14 +654,23 @@ const carregarDadosReceitas = async () => {
                 .filter(Boolean);
         }
 
-        const listaCats = catRes?.response?.dados || [];
-        if (listaCats.length > 0) {
-            categorias.value = listaCats.map(c => ({
-                id: c.id,
-                nome: c.categoria,
-                icon: ESTILOS_CATEGORIAS[c.id]?.icon || '🍽️',
-                bg: ESTILOS_CATEGORIAS[c.id]?.bg || '#FCECDA'
-            }));
+        const listaCats = catRes?.response?.categoria
+            || catRes?.response?.dados
+            || catRes?.categoria
+            || [];
+        if (Array.isArray(listaCats) && listaCats.length > 0) {
+            categorias.value = listaCats
+                .map(c => {
+                    const nome = c.categoria || c.nome;
+                    const estilo = ESTILOS_CATEGORIAS[normalizarNomeCategoria(nome)] || {};
+                    return {
+                        id: Number(c.id),
+                        nome,
+                        icon: estilo.icon || '🍽️',
+                        bg: estilo.bg || '#FCECDA'
+                    };
+                })
+                .filter(c => Number.isInteger(c.id) && c.id > 0 && c.nome);
         }
     } catch (erro) {
         console.error('Erro ao carregar metadados de receitas:', erro);
