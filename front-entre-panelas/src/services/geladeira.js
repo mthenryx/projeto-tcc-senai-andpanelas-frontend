@@ -1,37 +1,44 @@
 import { authService } from './authService'
+import { fetchComTimeout } from './apiFetch'
 
 const BASE_URL = import.meta.env.VITE_API_URL
 const url = `${BASE_URL}/geladeira/me/usuario`
 
-function obterIdUsuario(jwt) {
-  const idUsuario = authService.getUserId?.()
-  if (idUsuario) return Number(idUsuario)
-
-  throw new Error('Não foi possível identificar o usuário logado. Faça login novamente.')
-}
-
 async function request(endpoint = '', { method = 'GET', dados, jwt, fallbackError, baseUrl = url } = {}) {
   const token = jwt || authService.getToken()
-  const headers = {}
+  if (!token) {
+    throw new Error('Sua sessão expirou. Faça login novamente.')
+  }
+
+  const headers = {
+    Accept: 'application/json',
+    Authorization: `Bearer ${token}`
+  }
 
   if (dados !== undefined) headers['Content-Type'] = 'application/json'
-  if (token) headers['Authorization'] = `Bearer ${token}`
 
-  const options = { method, headers }
+  const options = {
+    method,
+    headers,
+    ...(method === 'GET' ? { cache: 'no-store' } : {})
+  }
+
   if (dados !== undefined) options.body = JSON.stringify(dados)
 
-  const response = await fetch(`${baseUrl}${endpoint}`, options)
+  const response = await fetchComTimeout(`${baseUrl}${endpoint}`, options)
   const data = await response.json().catch(() => null)
 
   if (!response.ok || (data && data.status === false)) {
-    throw new Error(data?.message || fallbackError)
+    const erro = new Error(data?.message || data?.field || fallbackError || 'Não foi possível concluir a solicitação.')
+    erro.status = response.status
+    erro.resposta = data
+    throw erro
   }
 
   return data ?? true
 }
 
 export async function getListarGeladeira(params = {}, jwt) {
-  obterIdUsuario(jwt)
   const query = new URLSearchParams(params).toString()
   return request(`${query ? `?${query}` : ''}`, {
     jwt,
@@ -40,10 +47,14 @@ export async function getListarGeladeira(params = {}, jwt) {
 }
 
 export async function postIngredienteGeladeira(dados, jwt) {
-  const idUsuario = Number(dados?.id_usuario || obterIdUsuario(jwt))
+  const nomeIngrediente = String(dados?.nome_ingrediente ?? '').trim()
+  if (!nomeIngrediente) {
+    throw new Error('Informe o nome do ingrediente.')
+  }
+
   return request('', {
     method: 'POST',
-    dados: { ...dados, id_usuario: idUsuario },
+    dados: { nome_ingrediente: nomeIngrediente },
     jwt,
     fallbackError: 'Erro ao adicionar o ingrediente à geladeira!'
   })
@@ -67,12 +78,10 @@ export async function deleteIngredienteGeladeira(id, jwt) {
 }
 
 export async function getCompatibilidadeGeladeira(jwt) {
-  obterIdUsuario(jwt)
   return request('/receitas/compatibilidade', {
     jwt,
     fallbackError: 'Erro ao buscar receitas compatíveis com a geladeira!'
   })
 }
 
-// Compatibilidade mantida para chamadas antigas: a API realiza a busca pelos itens salvos do usuário.
 export const postCompatibilidadeGeladeira = getCompatibilidadeGeladeira

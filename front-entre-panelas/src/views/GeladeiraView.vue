@@ -61,9 +61,11 @@
                                     v-for="atalho in atalhosAlimentos" 
                                     :key="atalho.nome" 
                                     class="chip-alimento"
+                                    :class="{ 'chip-alimento-ativo': ingredientesGeladeira.some(item => normalizarTexto(item.nome) === normalizarTexto(atalho.nome)) }"
+                                    :disabled="salvandoIngrediente || limpandoTudo"
                                     @click="selecionarAtalho(atalho)"
                                 >
-                                    + {{ atalho.nome }}
+                                    {{ ingredientesGeladeira.some(item => normalizarTexto(item.nome) === normalizarTexto(atalho.nome)) ? '×' : '+' }} {{ atalho.nome }}
                                 </button>
                             </div>
                         </div>
@@ -190,9 +192,10 @@ import {
     deleteIngredienteGeladeira,
     getCompatibilidadeGeladeira
 } from '@/services/geladeira'
+import { getListarCategorias } from '@/services/catalogo'
+import { getBuscarReceitasPorCategoria } from '@/services/receitas'
 
 const router = useRouter()
-const BASE_URL = import.meta.env.VITE_API_URL
 
 const inputNomeRef = ref(null)
 const nomeInput = ref('')
@@ -227,34 +230,71 @@ const atalhosAlimentos = [
 ]
 
 const exibirResultados = ref(false)
-const refeicaoAtiva = ref('almoco')
+const refeicaoAtiva = ref('cafe')
 const receitasCompativeis = ref([])
 
+const CATEGORIAS_POR_REFEICAO = [
+    { categoria: 'Café da manhã', refeicao: 'cafe' },
+    { categoria: 'Almoço', refeicao: 'almoco' },
+    { categoria: 'Jantar', refeicao: 'jantar' },
+    { categoria: 'Salada', refeicao: 'almoco' },
+    { categoria: 'Salgados', refeicao: 'almoco' },
+    { categoria: 'Sopa', refeicao: 'jantar' },
+    { categoria: 'Pães', refeicao: 'cafe' },
+    { categoria: 'Lanche', refeicao: 'cafe' },
+    { categoria: 'Bolos e tortas', refeicao: 'cafe' }
+]
+
 const normalizarTexto = (texto) => {
-    return String(texto || '')
+    return String(texto ?? '')
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
+        .toLocaleLowerCase('pt-BR')
+        .replace(/\s+/g, ' ')
         .trim()
 }
 
-const extrairLista = (res) => {
+const extrairLista = (res, ...chaves) => {
     if (!res) return []
-    if (Array.isArray(res)) return res
-    if (Array.isArray(res?.response?.dados)) return res.response.dados
-    if (Array.isArray(res?.response?.receitas)) return res.response.receitas
-    if (Array.isArray(res?.response)) return res.response
-    if (Array.isArray(res?.dados)) return res.dados
+
+    const raizes = [res?.response, res]
+    const chavesBusca = [
+        ...chaves,
+        'dados',
+        'receitas',
+        'categoria',
+        'categorias',
+        'items',
+        'geladeira_ingrediente',
+        'geladeira',
+        'ingredientes'
+    ]
+
+    for (const raiz of raizes) {
+        if (Array.isArray(raiz)) return raiz
+
+        for (const chave of chavesBusca) {
+            if (Array.isArray(raiz?.[chave])) {
+                return raiz[chave]
+            }
+        }
+    }
+
     return []
 }
 
 const normalizarIngredienteGeladeira = (item) => ({
-    id: Number(item.id),
+    id: Number(item.id ?? item.id_geladeira ?? item.id_geladeira_ingrediente),
     nome: String(item.nome_ingrediente || item.nome || '').trim(),
     quantidade: item.quantidade ?? 1,
     id_unidade_medida: Number(item.id_unidade_medida || 5),
     unidade_medida: item.unidade_medida || 'un'
 })
+
+const invalidarResultados = () => {
+    exibirResultados.value = false
+    receitasCompativeis.value = []
+}
 
 const carregarGeladeira = async () => {
     const token = authService.getToken?.()
@@ -267,17 +307,17 @@ const carregarGeladeira = async () => {
     erroApi.value = ''
 
     try {
-        const res = await getListarGeladeira({ limite: 50 })
-        ingredientesGeladeira.value = extrairLista(res)
+        const res = await getListarGeladeira()
+        ingredientesGeladeira.value = extrairLista(res, 'geladeira_ingrediente')
             .map(normalizarIngredienteGeladeira)
             .filter(i => i.nome.length > 0)
     } catch (erro) {
         const msg = String(erro.message || '').toLowerCase()
-        if (msg.includes('não autorizado') || msg.includes('autenticado')) {
+        if (erro.status === 401 || msg.includes('não autorizado') || msg.includes('autenticado') || msg.includes('sessão expirou')) {
             router.replace('/login')
             return
         }
-        if (msg.includes('não encontrado') || msg.includes('não foram encontrados') || msg.includes('nenhum')) {
+        if (erro.status === 404 || msg.includes('não encontrado') || msg.includes('não foram encontrados') || msg.includes('nenhum')) {
             ingredientesGeladeira.value = []
         } else {
             erroApi.value = erro.message || 'Erro ao carregar os ingredientes da geladeira.'
@@ -289,26 +329,54 @@ const carregarGeladeira = async () => {
 
 onMounted(carregarGeladeira)
 
-const mapearCusto = (idCusto) => {
+const mapearCusto = (custoRaw, idCusto) => {
+    const custo = Array.isArray(custoRaw) ? custoRaw[0] : custoRaw
+    const nome = normalizarTexto(
+        typeof custo === 'object'
+            ? custo?.tipo_custo ?? custo?.custo ?? custo?.nome
+            : custo
+    )
+
+    if (nome.includes('alto')) return 'Alto'
+    if (nome.includes('moderado') || nome.includes('medio')) return 'Moderado'
+    if (nome.includes('economico') || nome.includes('baixo')) return 'Econômico'
+
     const mapa = { 1: 'Econômico', 2: 'Moderado', 3: 'Alto' }
     return mapa[Number(idCusto)] || 'Econômico'
 }
 
-const mapearDificuldade = (idDificuldade) => {
+const mapearDificuldade = (dificuldadeRaw, idDificuldade) => {
+    const dificuldade = Array.isArray(dificuldadeRaw) ? dificuldadeRaw[0] : dificuldadeRaw
+    const nome = normalizarTexto(
+        typeof dificuldade === 'object'
+            ? dificuldade?.dificuldade ?? dificuldade?.nome_dificuldade ?? dificuldade?.nivel_dificuldade ?? dificuldade?.nome
+            : dificuldade
+    )
+
+    if (nome.includes('dificil')) return 'Difícil'
+    if (nome.includes('medio') || nome.includes('media')) return 'Médio'
+    if (nome.includes('facil')) return 'Fácil'
+
     const mapa = { 1: 'Fácil', 2: 'Médio', 3: 'Difícil' }
     return mapa[Number(idDificuldade)] || 'Fácil'
 }
 
 const formatarTempo = (tempo) => {
-    if (!tempo) return '30min'
-    if (typeof tempo === 'number') return `${tempo}min`
-    const str = String(tempo)
-    if (str.includes('min') || str.includes('h')) return str
+    if (!tempo) return 'Não informado'
+    if (typeof tempo === 'number') return `${tempo} min`
+
+    const str = String(tempo).trim()
+    if (str.includes('min') || /\bh\b/i.test(str)) return str
+    if (/^\d+(?:[.,]\d+)?$/.test(str)) return `${str} min`
+
     const partes = str.split(':').map(Number)
-    if (partes.length >= 2 && !isNaN(partes[0]) && !isNaN(partes[1])) {
+    if (partes.length >= 2 && partes.every(Number.isFinite)) {
         const totalMin = (partes[0] * 60) + partes[1]
-        return `${totalMin}min`
+        const horas = Math.floor(totalMin / 60)
+        const minutos = totalMin % 60
+        return horas > 0 ? `${horas}h ${minutos}min` : `${totalMin} min`
     }
+
     return str
 }
 
@@ -321,24 +389,21 @@ const obterIniciais = (nome) => {
     return partes[0].substring(0, 2).toUpperCase()
 }
 
-const buscarDetalhesReceitaPorId = async (id) => {
-    try {
-        const token = authService.getToken?.()
-        const response = await fetch(`${BASE_URL}/receitas/${id}`, {
-            headers: token ? { Authorization: `Bearer ${token}` } : {}
-        })
-        const data = await response.json().catch(() => null)
-        const dados = data?.response?.dados || data?.response || data?.dados || null
-        return Array.isArray(dados) ? dados[0] || null : dados
-    } catch {
-        return null
-    }
-}
+const obterRelacionado = (valor) => Array.isArray(valor) ? valor[0] : valor
 
-const MAPA_CATEGORIA_REFEICAO = {
-    'cafe da manha': 'cafe',
-    'almoco': 'almoco',
-    'janta': 'jantar'
+const obterNomeRelacionado = (valor, chaves) => {
+    const relacionado = obterRelacionado(valor)
+
+    if (relacionado && typeof relacionado === 'object') {
+        for (const chave of chaves) {
+            if (relacionado[chave] !== undefined && relacionado[chave] !== null) {
+                return String(relacionado[chave]).trim()
+            }
+        }
+        return ''
+    }
+
+    return String(relacionado ?? '').trim()
 }
 
 const classificarTiposRefeicao = (categoriasRaw) => {
@@ -346,51 +411,103 @@ const classificarTiposRefeicao = (categoriasRaw) => {
         ? categoriasRaw.map(c => typeof c === 'string' ? c : (c?.categoria || c?.nome || ''))
         : (typeof categoriasRaw === 'string' ? [categoriasRaw] : [])
 
-    const normalizadas = lista.map(cat => normalizarTexto(cat))
-    const chave = Object.keys(MAPA_CATEGORIA_REFEICAO).find(k => normalizadas.some(norm => norm.includes(k)))
+    const categoriaEncontrada = CATEGORIAS_POR_REFEICAO.find(({ categoria }) =>
+        lista.some(nome => normalizarTexto(nome) === normalizarTexto(categoria))
+    )
 
-    return chave ? [MAPA_CATEGORIA_REFEICAO[chave]] : []
+    return categoriaEncontrada ? [categoriaEncontrada.refeicao] : []
 }
 
-const normalizarReceitaCompativel = async (item) => {
-    const recBase = item?.receita || item
-    const id = Number(recBase?.id)
+const carregarCategoriasDasRefeicoes = async () => {
+    const respostaCategorias = await getListarCategorias()
+    const categorias = extrairLista(respostaCategorias, 'categoria')
+    const categoriasRefeicao = categorias.filter(categoria => {
+        const nome = categoria?.categoria || categoria?.nome || ''
+        return CATEGORIAS_POR_REFEICAO.some(item =>
+            normalizarTexto(item.categoria) === normalizarTexto(nome)
+        )
+    })
 
-    let recCompleta = recBase
-    const jaTemCategorias = Array.isArray(recBase?.categorias) && recBase.categorias.length > 0
+    const consultas = await Promise.allSettled(categoriasRefeicao.map(async categoria => {
+        const resposta = await getBuscarReceitasPorCategoria({
+            id_categoria: categoria.id
+        })
 
-    if (!jaTemCategorias && id) {
-        const detalhes = await buscarDetalhesReceitaPorId(id)
-        if (detalhes) {
-            recCompleta = { ...recBase, ...detalhes }
+        return {
+            nomeCategoria: categoria.categoria || categoria.nome,
+            receitas: extrairLista(resposta, 'receitas')
         }
-    }
+    }))
 
-    const autorNome = recCompleta?.usuario?.nome || recCompleta?.autor_nome || 'Chef'
-    const porcaoRaw = Array.isArray(recCompleta?.porcao) ? recCompleta.porcao[0] : recCompleta?.porcao
-    const porcaoNum = Number(porcaoRaw?.numero_porcao ?? recCompleta?.porcoes ?? 1) || 1
-    const tiposRefeicao = classificarTiposRefeicao(recCompleta?.categorias || recCompleta?.categoria)
-    const percentual = Math.round(Number(item?.compatibilidade_percentual ?? item?.compatibilidade ?? recCompleta?.compatibilidade_percentual ?? recCompleta?.compatibilidade ?? 0))
+    const categoriasPorReceita = new Map()
+
+    consultas.forEach(consulta => {
+        if (consulta.status !== 'fulfilled') return
+
+        consulta.value.receitas.forEach(receita => {
+            const idReceita = Number(receita?.id ?? receita?.id_receita)
+            if (!Number.isInteger(idReceita) || idReceita <= 0) return
+
+            if (!categoriasPorReceita.has(idReceita)) {
+                categoriasPorReceita.set(idReceita, [])
+            }
+
+            const lista = categoriasPorReceita.get(idReceita)
+            const nomeCategoria = String(consulta.value.nomeCategoria || '').trim()
+
+            if (!lista.some(nome => normalizarTexto(nome) === normalizarTexto(nomeCategoria))) {
+                lista.push(nomeCategoria)
+            }
+        })
+    })
+
+    return categoriasPorReceita
+}
+
+const normalizarReceitaCompativel = (item, categoriasPorReceita) => {
+    const recCompleta = item?.receita || item
+    const id = Number(recCompleta?.id ?? recCompleta?.id_receita)
+    const usuario = obterRelacionado(recCompleta?.usuario)
+    const porcaoRaw = obterRelacionado(recCompleta?.porcao)
+    const porcaoTexto = obterNomeRelacionado(porcaoRaw, ['numero_porcao', 'porcao', 'nome'])
+    const porcaoMatch = porcaoTexto.match(/\d+(?:[.,]\d+)?/)
+    const porcaoNum = Number(
+        porcaoMatch?.[0]?.replace(',', '.') ?? recCompleta?.porcoes
+    ) || 1
+
+    const categorias = categoriasPorReceita.get(id)
+        || recCompleta?.categorias
+        || recCompleta?.categoria
+        || []
+
+    const percentual = Math.round(Number(
+        item?.compatibilidade_percentual
+        ?? item?.compatibilidade
+        ?? item?.percentual_compatibilidade
+        ?? recCompleta?.compatibilidade_percentual
+        ?? recCompleta?.compatibilidade
+        ?? 0
+    ))
 
     return {
         id,
         titulo: recCompleta?.titulo || 'Receita',
-        tempo: formatarTempo(recCompleta?.tempo),
+        tempo: formatarTempo(recCompleta?.tempo ?? recCompleta?.tempo_preparo),
         porcoes: `${porcaoNum} ${porcaoNum === 1 ? 'porção' : 'porções'}`,
-        custo: mapearCusto(recCompleta?.id_custo),
+        custo: mapearCusto(recCompleta?.custo, recCompleta?.id_custo),
         curtidas: Number(recCompleta?.qtd_curtidas ?? recCompleta?.qtd_curtida ?? 0),
         comentarios: Array.isArray(recCompleta?.comentarios)
             ? recCompleta.comentarios.length
             : Number(recCompleta?.qtd_comentarios ?? 0),
-        autorNome,
-        authorIniciais: obterIniciais(autorNome),
-        autorFotoUrl: recCompleta?.usuario?.foto_perfil || recCompleta?.autor_foto_url || '',
-        dificuldade: mapearDificuldade(recCompleta?.id_dificuldade),
-        salvo: Boolean(recCompleta?.salvo_pelo_usuario ?? recCompleta?.eh_salva_pelo_usuario ?? recCompleta?.salvo),
-        tiposRefeicao,
+        autorNome: usuario?.nome || usuario?.username || recCompleta?.nome_usuario || recCompleta?.autor_nome || 'Usuário',
+        authorIniciais: obterIniciais(usuario?.nome || usuario?.username || recCompleta?.nome_usuario || recCompleta?.autor_nome || 'Usuário'),
+        autorFotoUrl: usuario?.foto_perfil || usuario?.foto || usuario?.imagem_url || recCompleta?.autor_foto_url || '',
+        dificuldade: mapearDificuldade(recCompleta?.dificuldade, recCompleta?.id_dificuldade),
+        salvo: Boolean(recCompleta?.salvo_pelo_usuario ?? recCompleta?.eh_salva_pelo_usuario ?? recCompleta?.salvou ?? recCompleta?.salvo),
+        tiposRefeicao: classificarTiposRefeicao(categorias),
         compatibilidade: `${percentual}%`,
         compatibilidadeValor: percentual,
-        imagemUrl: recCompleta?.foto || recCompleta?.imagem_url || ''
+        imagemUrl: recCompleta?.foto || recCompleta?.imagem_url || recCompleta?.foto_url || recCompleta?.imagem || ''
     }
 }
 
@@ -422,6 +539,7 @@ const salvarIngrediente = async () => {
                 }
                 await postIngredienteGeladeira({ nome_ingrediente: nomeLimpo })
                 await carregarGeladeira()
+                invalidarResultados()
             }
             editandoIndex.value = null
             nomeInput.value = ''
@@ -439,8 +557,10 @@ const salvarIngrediente = async () => {
         await postIngredienteGeladeira({ nome_ingrediente: nomeLimpo })
         nomeInput.value = ''
         await carregarGeladeira()
+        invalidarResultados()
     } catch (erro) {
         erroApi.value = erro.message || 'Erro ao salvar ingrediente na geladeira.'
+        await carregarGeladeira()
     } finally {
         salvandoIngrediente.value = false
     }
@@ -471,12 +591,8 @@ const removerIngrediente = async (index) => {
             nomeInput.value = ''
         }
 
-        ingredientesGeladeira.value.splice(index, 1)
-
-        if (ingredientesGeladeira.value.length === 0) {
-            exibirResultados.value = false
-            receitasCompativeis.value = []
-        }
+        await carregarGeladeira()
+        invalidarResultados()
     } catch (erro) {
         erroApi.value = erro.message || 'Erro ao remover ingrediente da geladeira.'
     } finally {
@@ -492,13 +608,14 @@ const limparTudo = async () => {
 
     try {
         const itensComId = ingredientesGeladeira.value.filter(item => Boolean(item.id))
-        await Promise.all(itensComId.map(item => deleteIngredienteGeladeira(item.id)))
+        for (const item of itensComId) {
+            await deleteIngredienteGeladeira(item.id)
+        }
 
-        ingredientesGeladeira.value = []
+        await carregarGeladeira()
         editandoIndex.value = null
         nomeInput.value = ''
-        exibirResultados.value = false
-        receitasCompativeis.value = []
+        invalidarResultados()
     } catch (erro) {
         erroApi.value = erro.message || 'Erro ao limpar os ingredientes da geladeira.'
         await carregarGeladeira()
@@ -507,13 +624,21 @@ const limparTudo = async () => {
     }
 }
 
-const selecionarAtalho = (atalho) => {
-    nomeInput.value = atalho.nome
-    editandoIndex.value = null
-    if (inputNomeRef.value) {
-        inputNomeRef.value.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        inputNomeRef.value.focus()
+const selecionarAtalho = async (atalho) => {
+    const indiceExistente = ingredientesGeladeira.value.findIndex(
+        item => normalizarTexto(item.nome) === normalizarTexto(atalho.nome)
+    )
+
+    if (indiceExistente >= 0) {
+        await removerIngrediente(indiceExistente)
+        return
     }
+
+    if (salvandoIngrediente.value || limpandoTudo.value) return
+
+    editandoIndex.value = null
+    nomeInput.value = atalho.nome
+    await salvarIngrediente()
 }
 
 const buscarReceitasCompativeis = async () => {
@@ -523,23 +648,21 @@ const buscarReceitasCompativeis = async () => {
     buscandoReceitas.value = true
 
     try {
-        const res = await getCompatibilidadeGeladeira()
-        const listaBruta = extrairLista(res)
+        const [respostaCompatibilidade, categoriasPorReceita] = await Promise.all([
+            getCompatibilidadeGeladeira(),
+            carregarCategoriasDasRefeicoes()
+        ])
 
-        const normalizadas = await Promise.all(listaBruta.map(normalizarReceitaCompativel))
+        const listaBruta = extrairLista(respostaCompatibilidade, 'receitas')
+        const normalizadas = listaBruta
+            .map(item => normalizarReceitaCompativel(item, categoriasPorReceita))
+            .filter(receita => receita.id > 0)
+
         normalizadas.sort((a, b) => b.compatibilidadeValor - a.compatibilidadeValor)
 
         receitasCompativeis.value = normalizadas
         exibirResultados.value = true
 
-        // Seleciona automaticamente a primeira aba que possuir receitas se a atual estiver vazia
-        const ordemAbas = ['almoco', 'cafe', 'jantar']
-        if (!ordemAbas.some(aba => aba === refeicaoAtiva.value && normalizadas.some(r => r.tiposRefeicao.includes(aba)))) {
-            const primeiraComReceita = ordemAbas.find(aba => normalizadas.some(r => r.tiposRefeicao.includes(aba)))
-            if (primeiraComReceita) {
-                refeicaoAtiva.value = primeiraComReceita
-            }
-        }
     } catch (erro) {
         erroApi.value = erro.message || 'Não foi possível buscar receitas compatíveis.'
     } finally {
@@ -784,10 +907,21 @@ const getIconRefeicaoFilter = (tipo, ativo) => {
     transition: all 0.2s;
 }
 
-.chip-alimento:hover {
+.chip-alimento:hover:not(:disabled) {
     background-color: rgba(114, 188, 165, 0.15);
     color: var(--verde-escuro);
     border-color: var(--verde);
+}
+
+.chip-alimento-ativo {
+    background-color: rgba(114, 188, 165, 0.15);
+    border-color: var(--verde);
+    color: var(--verde-escuro);
+}
+
+.chip-alimento:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 .lista-ativos-container {
